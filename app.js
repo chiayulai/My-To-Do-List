@@ -10,6 +10,8 @@ import {
   getAuth, 
   GoogleAuthProvider, 
   signInWithPopup, 
+  signInWithRedirect,
+  getRedirectResult,
   signOut, 
   onAuthStateChanged 
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
@@ -433,6 +435,19 @@ function reloadDemoData() {
 function bindAuthListener() {
   if (!auth) return;
 
+  // 手機 Redirect 登入返回後，取得登入結果
+  getRedirectResult(auth).then((result) => {
+    if (result && result.user) {
+      showToast(`歡迎回來，${result.user.displayName || "使用者"}！`, "success");
+    }
+  }).catch((error) => {
+    if (error.code === "auth/unauthorized-domain") {
+      alert(`⚠️ 網域未獲授權！\n請前往 Firebase Console → Authentication → Settings → Authorized domains\n加入「${window.location.hostname}」`);
+    } else if (error.code && error.code !== "auth/no-auth-event") {
+      showToast(`登入失敗: ${error.message}`, "error");
+    }
+  });
+
   onAuthStateChanged(auth, async (user) => {
     if (user) {
       isDemoMode = false;
@@ -444,6 +459,11 @@ function bindAuthListener() {
       onUserLoggedOut();
     }
   });
+}
+
+// 偵測是否為手機瀏覽器（iOS/Android）
+function isMobileBrowser() {
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
 }
 
 async function handleGoogleLogin() {
@@ -463,22 +483,40 @@ async function handleGoogleLogin() {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" });
 
-  try {
-    const result = await signInWithPopup(auth, provider);
-    showToast(`歡迎回來，${result.user.displayName || "使用者"}！`, "success");
-  } catch (error) {
-    console.error("Google 登入失敗:", error);
-    if (error.code === "auth/popup-closed-by-user") {
-      showToast("登入視窗已關閉", "info");
-    } else if (error.code === "auth/popup-blocked") {
-      alert("⚠️ 瀏覽器封鎖了 Google 登入彈出視窗！請在網址列右側點擊並選擇「一律允許彈出視窗」，然後重新點選登入。");
-    } else if (error.code === "auth/operation-not-allowed") {
-      alert("⚠️ Google 登入尚未在 Firebase Console 啟用！\n\n請前往 Firebase 控制台：\nAuthentication -> Sign-in method -> 點選「Google」切換為「啟用」後按儲存。");
-      openModal(el.modalFirebaseConfig);
-    } else if (error.code === "auth/unauthorized-domain") {
-      alert(`⚠️ 網域未獲授權！\n\n您當前的網址網域為：${window.location.hostname}\n\n請前往 Firebase 控制台將其加入「已授權的網域」：\n1. 開啟 Firebase Console -> Authentication\n2. 點選「設定 (Settings)」分頁 ->「已授權的網域 (Authorized domains)」\n3. 點選「新增網域」，填入「${window.location.hostname}」並儲存即可！`);
-    } else {
+  // 手機使用 Redirect（避免彈出視窗被封鎖），電腦使用 Popup
+  if (isMobileBrowser()) {
+    try {
+      showToast("正在跳轉至 Google 登入...", "info");
+      await signInWithRedirect(auth, provider);
+      // 頁面會跳轉，之後由 getRedirectResult 處理
+    } catch (error) {
+      console.error("Google 登入（Redirect）失敗:", error);
       showToast(`登入失敗: ${error.message}`, "error");
+    }
+  } else {
+    try {
+      const result = await signInWithPopup(auth, provider);
+      showToast(`歡迎回來，${result.user.displayName || "使用者"}！`, "success");
+    } catch (error) {
+      console.error("Google 登入失敗:", error);
+      if (error.code === "auth/popup-closed-by-user") {
+        showToast("登入視窗已關閉", "info");
+      } else if (error.code === "auth/popup-blocked") {
+        // Popup 被封鎖時，自動改用 Redirect
+        showToast("彈出視窗被封鎖，改用頁面跳轉登入...", "warning");
+        try {
+          await signInWithRedirect(auth, provider);
+        } catch (redirectError) {
+          showToast(`登入失敗: ${redirectError.message}`, "error");
+        }
+      } else if (error.code === "auth/operation-not-allowed") {
+        alert("⚠️ Google 登入尚未在 Firebase Console 啟用！\n\n請前往 Firebase 控制台：\nAuthentication -> Sign-in method -> 點選「Google」切換為「啟用」後按儲存。");
+        openModal(el.modalFirebaseConfig);
+      } else if (error.code === "auth/unauthorized-domain") {
+        alert(`⚠️ 網域未獲授權！\n\n您當前的網址網域為：${window.location.hostname}\n\n請前往 Firebase 控制台將其加入「已授權的網域」：\n1. 開啟 Firebase Console -> Authentication\n2. 點選「設定 (Settings)」分頁 ->「已授權的網域 (Authorized domains)」\n3. 點選「新增網域」，填入「${window.location.hostname}」並儲存即可！`);
+      } else {
+        showToast(`登入失敗: ${error.message}`, "error");
+      }
     }
   }
 }
